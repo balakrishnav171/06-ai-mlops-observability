@@ -1,0 +1,104 @@
+groups:
+  - name: llm_alerts
+    interval: 30s
+    rules:
+      - alert: LLMHighLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(llm_request_duration_seconds_bucket[5m])) by (le, model)
+          ) > 10
+        for: 5m
+        labels:
+          severity: warning
+          team: sre
+        annotations:
+          summary: "LLM {{ $labels.model }} P95 latency > 10s"
+          description: "P95 latency for {{ $labels.model }} is {{ $value | humanizeDuration }}. Check for provider outage or token limit issues."
+          runbook: "https://runbooks.example.com/llm-high-latency"
+
+      - alert: LLMHighErrorRate
+        expr: |
+          sum(rate(llm_request_errors_total[5m])) by (model, error_type)
+          /
+          (sum(rate(llm_request_duration_seconds_count[5m])) by (model) + 0.001)
+          > 0.05
+        for: 3m
+        labels:
+          severity: critical
+          team: sre
+        annotations:
+          summary: "LLM {{ $labels.model }} error rate > 5%"
+          description: "Error rate for {{ $labels.model }} is {{ $value | humanizePercentage }}. Error type: {{ $labels.error_type }}"
+
+      - alert: LLMHighDailyCost
+        expr: |
+          increase(llm_tokens_total[24h]) * on(model) group_left()
+          (
+            vector(0.005) * on() group_left(model)
+            label_replace(vector(1), "model", "gpt-4o", "", "")
+          ) / 1000 > 100
+        for: 0m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "LLM daily cost estimate > $100"
+          description: "Estimated LLM spend today exceeds $100 threshold."
+
+      - alert: LLMHighTokenUsage
+        expr: |
+          sum(rate(llm_tokens_total[1h])) by (model) > 100000
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High token consumption for {{ $labels.model }}"
+          description: "Token rate is {{ $value | humanize }} tokens/hour for {{ $labels.model }}"
+
+      - alert: LLMModelDegraded
+        expr: |
+          histogram_quantile(0.99,
+            sum(rate(llm_request_duration_seconds_bucket[10m])) by (le, model)
+          ) > 30
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "LLM {{ $labels.model }} is severely degraded (P99 > 30s)"
+          description: "{{ $labels.model }} P99 latency is {{ $value | humanizeDuration }}. Consider fallback to alternate model."
+
+      - alert: LLMNoRequests
+        expr: |
+          sum(rate(llm_request_duration_seconds_count[30m])) by (model) == 0
+        for: 30m
+        labels:
+          severity: info
+        annotations:
+          summary: "No LLM requests for {{ $labels.model }} in 30 minutes"
+          description: "{{ $labels.model }} has had zero requests — may indicate an upstream issue."
+
+  - name: agent_alerts
+    interval: 30s
+    rules:
+      - alert: AgentHighFailureRate
+        expr: |
+          sum(rate(agent_task_failures_total[5m])) by (agent_id)
+          /
+          sum(rate(agent_task_total[5m])) by (agent_id)
+          > 0.20
+        for: 5m
+        labels:
+          severity: high
+          team: sre
+        annotations:
+          summary: "Agent {{ $labels.agent_id }} failure rate > 20%"
+          description: "Agent {{ $labels.agent_id }} is failing {{ $value | humanizePercentage }} of tasks."
+
+      - alert: AgentQueueBacklog
+        expr: agent_task_queue_depth > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Agent task queue depth > 50"
+          description: "Queue depth is {{ $value }}. Agents may be overloaded."
